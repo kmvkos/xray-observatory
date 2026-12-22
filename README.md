@@ -21,8 +21,9 @@
 
 ```sh
 cd /opt/tmp
-wget -O install-xray-observatory.sh \
-  https://raw.githubusercontent.com/kmvkos/xray-observatory/main/install-from-github.sh
+curl -fL --connect-timeout 15 \
+  https://raw.githubusercontent.com/kmvkos/xray-observatory/main/install-from-github.sh \
+  -o install-xray-observatory.sh
 sh install-xray-observatory.sh
 ```
 
