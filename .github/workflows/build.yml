@@ -1,0 +1,39 @@
+name: Build Observatory
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'src/**'
+      - '.github/workflows/build.yml'
+permissions:
+  contents: write
+concurrency:
+  group: observatory-build
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and package
+        run: |
+          set -eu
+          sh -n src/install.sh
+          python3 -m compileall -q src/root/opt/lib
+          find src -type d -name __pycache__ -prune -exec rm -rf {} +
+          chmod +x src/install.sh src/root/opt/etc/init.d/S80xray-status src/root/opt/www/xray-status/cgi-bin/*.cgi
+          mkdir -p package
+          tar -czf package/xray-observatory.tar.gz -C src .
+          gzip -t package/xray-observatory.tar.gz
+          tar -tzf package/xray-observatory.tar.gz >/dev/null
+          sha256sum package/xray-observatory.tar.gz > SHA256SUMS
+          cp src/VERSION VERSION
+      - name: Publish verified package
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package/xray-observatory.tar.gz SHA256SUMS VERSION
+          if ! git diff --cached --quiet; then
+            git commit -m "Build verified Observatory package"
+            git push
+          fi
