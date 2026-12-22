@@ -1,0 +1,55 @@
+#!/bin/sh
+DAEMON="/opt/sbin/lighttpd"
+CONF="/opt/etc/lighttpd-xray.conf"
+PIDFILE="/opt/var/run/lighttpd-xray.pid"
+
+find_dashboard_pid() {
+  if [ -f "$PIDFILE" ]; then
+    PID="$(cat "$PIDFILE" 2>/dev/null)"
+    if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+      echo "$PID"
+      return 0
+    fi
+  fi
+  ps 2>/dev/null | awk '/[l]ighttpd/ && /lighttpd-xray\.conf/ {print $1; exit}'
+}
+
+case "$1" in
+  start)
+    PID="$(find_dashboard_pid)"
+    if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+      echo "xray-status already running: PID $PID"
+      exit 0
+    fi
+    rm -f "$PIDFILE"
+    mkdir -p /opt/var/run /opt/var/log
+    echo "Starting xray-status..."
+    "$DAEMON" -f "$CONF"
+    ;;
+  stop)
+    PID="$(find_dashboard_pid)"
+    if [ -n "$PID" ]; then
+      echo "Stopping xray-status: PID $PID"
+      kill "$PID" 2>/dev/null || true
+      sleep 1
+    else
+      echo "xray-status is not running"
+    fi
+    rm -f "$PIDFILE"
+    ;;
+  restart)
+    "$0" stop
+    sleep 1
+    "$0" start
+    ;;
+  status)
+    PID="$(find_dashboard_pid)"
+    if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+      echo "xray-status running: PID $PID"
+      exit 0
+    fi
+    echo "xray-status stopped"
+    exit 1
+    ;;
+  *) echo "Usage: $0 {start|stop|restart|status}"; exit 1 ;;
+esac
