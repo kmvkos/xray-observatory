@@ -1,5 +1,7 @@
 # Xray Observatory Dashboard for Keenetic
 
+[![Build Observatory](https://github.com/kmvkos/xray-observatory/actions/workflows/build.yml/badge.svg)](https://github.com/kmvkos/xray-observatory/actions/workflows/build.yml)
+
 Локальная веб-панель для **Keenetic + Entware + XKeen/Xray**.
 
 ## Возможности
@@ -71,7 +73,7 @@ Updater:
 5. запускает installer с текущими настройками;
 6. восстанавливает последнюю версию самого updater из GitHub.
 
-Существующие `/opt/etc/xray-status/config.env` и `admin.token` сохраняются.
+Установщик использует существующие параметры из `/opt/etc/xray-status/config.env` и сохраняет непустой `admin.token`. Перед обновлением рекомендуется резервное копирование конфигурации Xray.
 
 ## Проверка
 
@@ -85,13 +87,13 @@ Metrics:
 
 ```sh
 netstat -lntp | grep 11111
-wget -qO- http://127.0.0.1:11111/debug/vars | jq '.observatory | length'
+curl -fsS http://127.0.0.1:11111/debug/vars | jq '.observatory | length'
 ```
 
 Живые узлы:
 
 ```sh
-wget -qO- http://127.0.0.1:11111/debug/vars \
+curl -fsS http://127.0.0.1:11111/debug/vars \
   | jq '[.observatory[] | select(.alive == true)] | length'
 ```
 
@@ -105,6 +107,20 @@ done
 
 ## Совместимость Xray
 
-Генератор использует современный flat VLESS outbound format (`settings.address`, `settings.port`, `settings.id`, ...), совместимый с Xray, где старый `settings.vnext` удалён.
+В Xray 26.12.22 старый формат VLESS `settings.vnext` удалён. Существующие конфигурации необходимо проверить и при необходимости мигрировать в flat `settings`. Установка панели сама по себе не гарантирует миграцию старых outbounds. Перед перезапуском проверьте:
 
-Текущая версия: **8.1**
+```sh
+XRAY_LOCATION_ASSET=/opt/etc/xray/dat /opt/sbin/xray run -test -confdir /opt/etc/xray/configs
+```
+
+При ошибке не перезапускайте Xray до исправления конфигурации.
+
+Текущая версия: **8.2**
+
+## Сборка из исходников
+
+Исходники находятся в `src/`. GitHub Actions проверяет синтаксис установщика и Python, собирает архив, проверяет gzip/tar и публикует пакет вместе с SHA256SUMS и VERSION. Эти проверки не заменяют тестирование на Keenetic.
+
+## Безопасность
+
+Не публикуйте административный токен, VLESS UUID и рабочие конфигурации. Не открывайте порт панели в интернет.
