@@ -12,14 +12,19 @@ mkdir -p "$TMP/src"
 
 download() {
   URL="$1"; OUT="$2"
-  if command -v wget >/dev/null 2>&1; then
-    wget -q --timeout=30 --tries=2 -O "$OUT" "$URL"
-  elif command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 30 "$URL" -o "$OUT"
-  else
-    echo "wget/curl not found"
-    return 1
+  rm -f "$OUT.part"
+  if command -v curl >/dev/null 2>&1 && curl -fL --connect-timeout 15 --max-time 120 --retry 2 "$URL" -o "$OUT.part"; then
+    mv "$OUT.part" "$OUT"; return $?
   fi
+  if command -v wget >/dev/null 2>&1 && wget -O "$OUT.part" "$URL"; then
+    mv "$OUT.part" "$OUT"; return $?
+  fi
+  if command -v busybox >/dev/null 2>&1 && busybox wget -O "$OUT.part" "$URL"; then
+    mv "$OUT.part" "$OUT"; return $?
+  fi
+  rm -f "$OUT.part"
+  echo "Download failed: $URL" >&2
+  return 1
 }
 
 echo "Downloading Xray Observatory Dashboard..."
@@ -47,11 +52,11 @@ SRC="$(find "$TMP/src" -maxdepth 1 -type d -name 'xray-observatory-*' | head -n 
 cd "$SRC" || exit 1
 sh ./install.sh || exit $?
 
-download "$RAW_BASE/update.sh" /opt/bin/xray-observatory-update || {
+download "$RAW_BASE/update.sh" /opt/bin/xray-observatory-update.new || {
   echo "Dashboard installed, but updater download failed."
   exit 1
 }
-chmod 755 /opt/bin/xray-observatory-update
+chmod 755 /opt/bin/xray-observatory-update.new && mv /opt/bin/xray-observatory-update.new /opt/bin/xray-observatory-update || exit 1
 
 echo
 echo "GitHub updater installed:"
