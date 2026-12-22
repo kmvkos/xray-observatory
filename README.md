@@ -15,28 +15,18 @@
 - проверка запуска Xray, Metrics и Observatory после применения;
 - обновление самой панели прямо с GitHub.
 
-## Требования
+## Установка на Keenetic
 
-- Keenetic с Entware;
-- XKeen/Xray;
-- доступ к Entware от `root`;
-- интернет-доступ с роутера к GitHub.
-
-Installer сам ставит необходимые Entware-пакеты:
-`python3`, `jq`, `lighttpd`, `lighttpd-mod-cgi`, `coreutils-dirname`.
-
-## Установка
+Самый простой вариант:
 
 ```sh
 cd /opt/tmp
-wget -O xray-observatory.tar.gz \
-  https://github.com/kmvkos/xray-observatory/archive/refs/heads/main.tar.gz
-
-rm -rf /opt/tmp/xray-observatory-main
-tar -xzf xray-observatory.tar.gz -C /opt/tmp
-cd /opt/tmp/xray-observatory-main
-./install.sh
+wget -O install-xray-observatory.sh \
+  https://raw.githubusercontent.com/kmvkos/xray-observatory/main/install-from-github.sh
+sh install-xray-observatory.sh
 ```
+
+Bootstrap проверит SHA-256 пакета и затем запустит обычный интерактивный installer.
 
 По умолчанию:
 
@@ -53,7 +43,7 @@ cat /opt/etc/xray-status/admin.token
 
 ## Обновление с GitHub
 
-После первой установки:
+Проверить наличие обновления:
 
 ```sh
 xray-observatory-update --check
@@ -71,11 +61,29 @@ xray-observatory-update
 xray-observatory-update --force
 ```
 
-Updater сохраняет существующие настройки и admin token и запускает installer в non-interactive режиме с текущими значениями.
+Updater:
 
-## Проверка Observatory
+1. скачивает `VERSION`;
+2. скачивает пакет и `SHA256SUMS`;
+3. проверяет SHA-256;
+4. распаковывает пакет;
+5. запускает installer с текущими настройками;
+6. восстанавливает последнюю версию самого updater из GitHub.
+
+Существующие `/opt/etc/xray-status/config.env` и `admin.token` сохраняются.
+
+## Проверка
+
+Версия:
 
 ```sh
+cat /opt/lib/xray-status/VERSION
+```
+
+Metrics:
+
+```sh
+netstat -lntp | grep 11111
 wget -qO- http://127.0.0.1:11111/debug/vars | jq '.observatory | length'
 ```
 
@@ -97,7 +105,5 @@ done
 ## Совместимость Xray
 
 Генератор использует современный flat VLESS outbound format (`settings.address`, `settings.port`, `settings.id`, ...), совместимый с Xray, где старый `settings.vnext` удалён.
-
-## Версия
 
 Текущая версия: **8.1**
