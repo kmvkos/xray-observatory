@@ -63,4 +63,13 @@ class ControlTests(unittest.TestCase):
             d=c.metrics_data()
             self.assertTrue(d['observatory']['A']['alive'])
             self.assertTrue(d['warnings'])
+    def test_geo_server_dns_without_database(self):
+        node={'outbounds':[{'tag':'A','server':'example.invalid'}]}
+        with patch.object(c,'tunnel_info',return_value=node),patch.object(c.socket,'getaddrinfo',return_value=[(0,0,0,'',('192.0.2.1',0))]),patch.object(c.shutil,'which',return_value=None):
+            d=c.geo('A')
+            self.assertFalse(d['available'])
+            self.assertEqual(d['ip'],'192.0.2.1')
+    def test_geo_dns_error(self):
+        with patch.object(c,'tunnel_info',return_value={'outbounds':[{'tag':'A','server':'example.invalid'}]}),patch.object(c.socket,'getaddrinfo',side_effect=OSError()):
+            self.assertIsNone(c.geo('A')['ip'])
 if __name__=='__main__':unittest.main()

@@ -450,11 +450,16 @@ def refresh_subscription():
 def geo(tag):
     node=next((x for x in tunnel_info()['outbounds'] if x['tag']==tag),None)
     if not node or not node.get('server'): raise ValueError('Адрес сервера не найден')
-    exe=shutil.which('geoiplookup')
-    if not exe: return {'available':False,'text':'Локальная база GeoIP не установлена (geoiplookup)'}
-    ip=socket.getaddrinfo(node['server'],None)[0][4][0]
+    server=node['server']
+    try:
+        ip=socket.getaddrinfo(server,None)[0][4][0]
+    except OSError:
+        return {'available':False,'server':server,'ip':None,'text':'DNS: адрес сервера не удалось разрешить'}
+    exe=shutil.which('geoiplookup6' if ':' in ip else 'geoiplookup')
+    if not exe:
+        return {'available':False,'server':server,'ip':ip,'text':'Страна неизвестна: локальная база GeoIP не установлена. Никаких внешних запросов не выполнялось.'}
     rc,out=core.run([exe,ip],timeout=5)
-    return {'available':rc==0,'text':out}
+    return {'available':rc==0,'server':server,'ip':ip,'text':out.strip() or 'Страна неизвестна'}
 
 def dispatch(data):
     action=data.get('action')

@@ -1,0 +1,23 @@
+// Lightweight DOM/CGI contract smoke test; not a substitute for browser rendering.
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+class Element {
+ constructor(tag){this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.attributes={};this.className='';this.value='';this.listeners={};this.open=false;this.checked=false;this._text='';this.classList={toggle:(name,on)=>{let a=this.className.split(' ').filter(x=>x&&x!==name);if(on)a.push(name);this.className=a.join(' ')}}}
+ set textContent(s){this._text=String(s);this.children=[]}get textContent(){return this._text+this.children.map(x=>x.textContent).join('')}
+ append(...children){this.children.push(...children)}replaceChildren(...children){this._text='';this.children=children}
+ querySelectorAll(tag){return this.children.flatMap(x=>[...(x.tagName===tag.toUpperCase()?[x]:[]),...x.querySelectorAll(tag)])}
+ setAttribute(k,v){this.attributes[k]=v}removeAttribute(k){delete this.attributes[k]}addEventListener(k,v){this.listeners[k]=v}
+ showModal(){this.open=true}close(){this.open=false;this.listeners.close?.()}
+}
+const roots={};for(const id of ['nav','title','subtitle','token','auto','refresh','status','content','detail','detail-close','detail-title','detail-status','detail-body'])roots[id]=new Element(id==='detail'?'dialog':'div');
+const document={getElementById(id){return roots[id]||Object.values(roots).flatMap(x=>x.querySelectorAll('div')).find(x=>x.id===id)},createElement:t=>new Element(t),createTextNode:t=>{const e=new Element('#text');e.textContent=t;return e},querySelectorAll:s=>s==='nav button'?roots.nav.querySelectorAll('button'):[],querySelector:s=>s==='.brand small'?Object.assign(new Element('small'),{textContent:'v9.0.3'}):null};
+roots.token.value='token';
+const now=Date.now()/1000,flows={readable:true,parsed:2,latest:now,clients:[{ip:'10.0.0.2',flows:2,tunnels:['A'],last:now}],counts:{A:{flows:2,active_ips:1}},flows:[{outbound:'A',source_ip:'10.0.0.2',source_port:'1234',destination:'sample.example:443',protocol:'tcp',timestamp:now}]};
+const payloads={metrics:{observatory:{A:{alive:true,delay:12},B:{alive:false}},costs:[{match:'A',value:5}]},tunnels:{outbounds:[{tag:'A',protocol:'vless',server:'a.example'},{tag:'B',protocol:'vless',server:'b.example'}],balancers:[{tag:'main',selector:['A','B'],strategy:{type:'leastLoad',settings:{costs:[{match:'A',value:5}]}}}],warnings:[]},flows,system:{xray:true,cpu:1,ram_used:100,ram_total:1000},geo:{server:'a.example',ip:'192.0.2.1',text:'Страна неизвестна'},stats:{available:false,reason:'Не настроен'}};
+let applied=false;
+const context=vm.createContext({document,Node:Element,console,Date,Map,Set,Math,Number,String,Promise,Error,URL,Blob,confirm:()=>true,setTimeout,clearInterval:()=>{},setInterval:()=>1,fetch:async(url,request)=>({json:async()=>url.endsWith('generate.cgi')?{ok:true,generation_id:'test',summary:{parsed_nodes:1,strategy:'leastLoad'}}:url.endsWith('apply.cgi')?(applied=true,{ok:true,backup:'test'}):{ok:true,data:payloads[JSON.parse(request.body).action]}})});
+const pause=()=>new Promise(r=>setImmediate(r));const btn=(root,text)=>{const b=root.querySelectorAll('button').find(x=>x.textContent===text);assert.ok(b,'missing button '+text);return b};
+(async()=>{vm.runInContext(fs.readFileSync('src/root/opt/www/xray-status/control.js','utf8'),context);await pause();assert.match(roots.content.textContent,/12 мс/);assert.match(roots.content.textContent,/a.example/);await btn(roots.content,'A').onclick();assert.equal(roots.detail.open,true);assert.match(roots['detail-body'].textContent,/sample.example:443/);await btn(roots['detail-body'],'IP и страна сервера').onclick();assert.match(roots['detail-body'].textContent,/192.0.2.1/);roots['detail-close'].onclick();assert.equal(roots.detail.open,false);
+btn(roots.nav,'Туннели').onclick();await pause();let search=roots.content.querySelectorAll('input').find(x=>x.type==='search');search.value='b.example';search.oninput();assert.doesNotMatch(roots.content.textContent,/a.example/);assert.match(roots.content.textContent,/b.example/);
+btn(roots.nav,'Клиенты').onclick();await pause();assert.match(roots.content.textContent,/10.0.0.2/);
+btn(roots.nav,'Генератор').onclick();await pause();const area=roots.content.querySelectorAll('textarea')[0];area.value='vless://test';area.oninput();await btn(roots.content,'Сгенерировать и проверить').onclick();assert.match(roots.content.textContent,/Xray test пройден/);await btn(roots.content,'Применить и перезапустить Xray').onclick();assert.equal(applied,true);assert.match(roots.content.textContent,/Применено/);console.log('UI contract smoke: overview, dialog, GeoIP, search, clients, generator OK');
+})().catch(e=>{console.error(e);process.exitCode=1});
