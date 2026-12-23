@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xray Observatory</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{font-family:Arial,sans-serif;background:#111827;color:#e5e7eb;margin:0;padding:25px}h1{margin:0 0 8px}.topbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:15px}#summary{color:#9ca3af;flex:1}.btn{padding:9px 14px;border:0;border-radius:7px;cursor:pointer;background:#374151;color:#fff}.btn:hover{background:#4b5563}.btn-primary{background:#2563eb}.btn-primary:hover{background:#1d4ed8}.btn-danger{background:#b91c1c}.btn-danger:hover{background:#991b1b}.btn:disabled{opacity:.55;cursor:not-allowed}table{width:100%;border-collapse:collapse;background:#1f2937;border-radius:10px;overflow:hidden}th,td{padding:12px 15px;text-align:left;border-bottom:1px solid #374151}th{background:#111827}#body tr{cursor:pointer}#body tr:hover{background:#273449}.up,.fast{color:#22c55e;font-weight:bold}.down{color:#ef4444;font-weight:bold}.medium{color:#eab308;font-weight:bold}.slow{color:#f97316;font-weight:bold}.sortable{cursor:pointer;user-select:none}.sortable:hover{background:#1f2937}.cost{font-weight:bold}.active-count{font-weight:bold;color:#60a5fa}.flow-count{font-weight:bold;color:#c084fc}.error{color:#ef4444!important}.modal{display:none;position:fixed;z-index:1000;inset:0;background:rgba(0,0,0,.72);padding:4vh 12px}.modal-content{background:#1f2937;max-width:1100px;max-height:90vh;overflow:auto;margin:0 auto;padding:20px;border-radius:12px}.modal-header{display:flex;justify-content:space-between;align-items:center;gap:15px;margin-bottom:15px}.modal-header h2{margin:0;font-size:20px}.close{font-size:28px;cursor:pointer;color:#9ca3af}.close:hover{color:#fff}.modal-stats{margin-bottom:15px;color:#9ca3af}.empty{color:#9ca3af;padding:20px 0}.form-row{margin-bottom:14px}.form-row label{display:block;margin-bottom:6px;color:#cbd5e1;font-weight:bold}.label-with-help{display:flex;align-items:center;gap:7px;margin-bottom:6px}.label-with-help label{display:inline-block;margin:0}.help-btn{width:21px;height:21px;border-radius:50%;border:1px solid #64748b;background:#334155;color:#e2e8f0;font-weight:bold;font-size:13px;line-height:19px;text-align:center;cursor:pointer;padding:0}.help-btn:hover{background:#475569;border-color:#94a3b8}.strategy-card{background:#111827;border:1px solid #374151;border-radius:9px;padding:13px 14px;margin:10px 0}.strategy-card h3{margin:0 0 7px;font-size:16px}.strategy-card p{margin:5px 0;color:#cbd5e1;line-height:1.45}.strategy-card code{color:#93c5fd}.strategy-recommended{border-color:#166534}.strategy-warning{color:#fbbf24;font-weight:bold}.form-row input,.form-row select,.form-row textarea{width:100%;background:#111827;color:#e5e7eb;border:1px solid #4b5563;border-radius:7px;padding:10px}.form-row textarea{min-height:280px;resize:vertical;font-family:Consolas,monospace;font-size:12px}.actions{display:flex;gap:10px;flex-wrap:wrap}.result{margin-top:16px;padding:14px;border-radius:8px;background:#111827;white-space:pre-wrap;font-family:Consolas,monospace;font-size:13px}.result.ok{border:1px solid #166534}.result.bad{border:1px solid #991b1b}.hint{color:#9ca3af;font-size:13px;margin-top:6px}.warn{color:#f59e0b}.success{color:#22c55e}.danger{color:#f87171}@media(max-width:900px){body{padding:12px}table{font-size:13px}th,td{padding:8px}.hide-mobile{display:none}}
+</style>
+</head>
+<body>
+<h1>🚀 Xray Observatory</h1>
+<a class="btn btn-primary" href="/">Control Center 9.0</a>
+<div class="topbar">
+  <div id="summary">Загрузка...</div>
+  <button class="btn" onclick="reloadAll()">🔄 Обновить</button>
+  <button class="btn btn-primary" onclick="openUpdateModal()">🛠 Обновить туннели</button>
+</div>
+<table>
+<thead><tr><th>Статус</th><th>Outbound</th><th class="sortable" id="pingHeader" onclick="setSort('delay');event.stopPropagation()">Ping ↕</th><th class="sortable" id="costHeader" onclick="setSort('cost');event.stopPropagation()">Cost ↕</th><th>Active IP</th><th>Flows/60s</th><th class="hide-mobile">Последняя проверка</th><th class="hide-mobile">Последний успех</th></tr></thead>
+<tbody id="body"></tbody>
+</table>
+
+<div id="flowModal" class="modal"><div class="modal-content">
+<div class="modal-header"><h2 id="modalTitle">Tunnel</h2><span class="close" onclick="closeFlowModal()">×</span></div>
+<div class="modal-stats" id="modalStats"></div>
+<table><thead><tr><th>Source IP</th><th>Source Port</th><th>Destination</th><th>Protocol</th><th>Когда</th></tr></thead><tbody id="flowBody"></tbody></table>
+<div id="noFlows" class="empty" style="display:none">Нет flows за последние 60 секунд.</div>
+</div></div>
+
+<div id="updateModal" class="modal"><div class="modal-content">
+<div class="modal-header"><h2>🛠 Обновление туннелей</h2><span class="close" onclick="closeUpdateModal()">×</span></div>
+<div class="form-row"><label>Admin token</label><input type="password" id="adminToken" autocomplete="off" placeholder="Токен из /opt/etc/xray-status/admin.token"><div class="hint">Токен не сохраняется в localStorage и нужен только для операций изменения конфигурации.</div></div>
+<div class="form-row"><div class="label-with-help"><label>Стратегия</label><button type="button" class="help-btn" title="Что означают стратегии?" aria-label="Справка по стратегиям" onclick="openStrategyHelp();event.stopPropagation()">?</button></div><select id="strategy"><option value="leastLoad" selected>leastLoad</option><option value="random">random</option><option value="roundRobin">roundRobin</option></select></div>
+<div class="form-row"><label>VLESS-ссылки</label><textarea id="subscription" placeholder="vless://...&#10;vless://...&#10;vless://..."></textarea></div>
+<div class="actions"><button class="btn btn-primary" id="generateBtn" onclick="generateConfig()">⚙️ Сгенерировать и проверить</button><button class="btn" onclick="closeUpdateModal()">Отмена</button></div>
+<div id="generateResult" class="result" style="display:none"></div>
+<div id="applyActions" class="actions" style="display:none;margin-top:14px"><button class="btn btn-danger" id="applyBtn" onclick="applyConfig()">✅ Применить и перезапустить Xray</button></div>
+</div></div>
+
+<div id="strategyHelpModal" class="modal"><div class="modal-content" style="max-width:760px">
+<div class="modal-header"><h2>❓ Стратегии балансировки</h2><span class="close" onclick="closeStrategyHelp()">×</span></div>
+<div class="strategy-card strategy-recommended">
+<h3>leastLoad — рекомендуемая</h3>
+<p>Выбирает наиболее подходящие туннели с учётом результатов <b>Observatory</b>, задержки и настроенного <b>Cost</b>.</p>
+<p>В нашем генераторе: <code>expected=6</code>, <code>maxRTT=5s</code>, <code>baselines=["1s"]</code>. Observatory проверяет туннели каждые <code>90s</code>.</p>
+<p><b>Cost:</b> меньшее значение делает узел предпочтительнее; большее — менее предпочтительным.</p>
+<p><b>Для этого dashboard это лучший вариант:</b> работают Ping, UP/DOWN и Cost.</p>
+</div>
+<div class="strategy-card">
+<h3>random</h3>
+<p>Выбирает подходящий VLESS-outbound случайным образом.</p>
+<p>В текущем генераторе для этой стратегии <b>Cost не используется</b>, а <code>07_observatory.json</code> создаётся пустым.</p>
+<p class="strategy-warning">После применения Ping/UP/DOWN из Observatory на dashboard не будут обновляться.</p>
+</div>
+<div class="strategy-card">
+<h3>roundRobin</h3>
+<p>Перебирает VLESS-outbound'ы по кругу, распределяя новые подключения последовательно между узлами.</p>
+<p>В текущем генераторе <b>Cost не используется</b>, а <code>07_observatory.json</code> также создаётся пустым.</p>
+<p class="strategy-warning">После применения Ping/UP/DOWN из Observatory на dashboard не будут обновляться.</p>
+</div>
+<div class="hint">Routing rules остаются теми же; меняется стратегия балансировщика и наличие Observatory/Costs.</div>
+<div class="actions" style="margin-top:16px"><button class="btn" onclick="closeStrategyHelp()">Закрыть</button></div>
+</div></div>
+
+<script>
+let tunnels=[],flows=[],sortKey='delay',sortDirection=1,selectedOutbound=null,currentGeneration=null;
+function escapeHtml(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function formatTime(ts){return ts?new Date(ts*1000).toLocaleString():'—'}
+function parseFlowTime(f){try{const d=f.date.replace(/\//g,'-'),p=f.time.split('.');let ms=(p[1]||'000').substring(0,3);while(ms.length<3)ms+='0';return new Date(d+'T'+p[0]+'.'+ms+'Z')}catch(e){return new Date(0)}}
+function flowAgeMs(f){return Date.now()-parseFlowTime(f).getTime()}
+function isRecentFlow(f){const a=flowAgeMs(f);return a>=-5000&&a<=60000}
+function formatAge(f){const a=flowAgeMs(f);if(a<0)return'только что';const s=Math.floor(a/1000);return s<60?s+' сек назад':Math.floor(s/60)+' мин назад'}
+function delayClass(d){return d<100?'fast':d<200?'medium':'slow'}
+function getCost(tag,costs){for(const c of costs){if(c.match===undefined||c.value===undefined)continue;if(c.regexp){try{if(new RegExp(c.match).test(tag))return Number(c.value)}catch(e){}}else if(tag===c.match)return Number(c.value)}return null}
+function recentFlowsFor(o){return flows.filter(f=>f.outbound===o&&isRecentFlow(f))}
+function activeIPsFor(o){return new Set(recentFlowsFor(o).map(f=>f.source_ip)).size}
+function setSort(k){if(sortKey===k)sortDirection*=-1;else{sortKey=k;sortDirection=1}renderTable()}
+function updateHeaders(){const p=document.getElementById('pingHeader'),c=document.getElementById('costHeader'),a=sortDirection===1?'↑':'↓';p.textContent='Ping ↕';c.textContent='Cost ↕';if(sortKey==='delay')p.textContent='Ping '+a;if(sortKey==='cost')c.textContent='Cost '+a}
+function renderTable(){const tb=document.getElementById('body');tb.innerHTML='';const s=[...tunnels];s.sort((a,b)=>{if(a.alive!==b.alive)return a.alive?-1:1;if(!a.alive&&!b.alive)return a.outbound_tag.localeCompare(b.outbound_tag);let av=sortKey==='delay'?Number(a.delay):a.cost,bv=sortKey==='delay'?Number(b.delay):b.cost;if(sortKey==='cost'){if(av===null&&bv===null)return a.outbound_tag.localeCompare(b.outbound_tag);if(av===null)return 1;if(bv===null)return-1}if(av===bv)return a.outbound_tag.localeCompare(b.outbound_tag);return(av-bv)*sortDirection});for(const t of s){const row=document.createElement('tr'),status=t.alive?'<span class="up">● UP</span>':'<span class="down">● DOWN</span>',delay=t.alive?`<span class="${delayClass(t.delay)}">${t.delay} ms</span>`:'—',cost=t.cost!==null?`<span class="cost">${t.cost}</span>`:'—';row.innerHTML=`<td>${status}</td><td>${escapeHtml(t.outbound_tag)}</td><td>${delay}</td><td>${cost}</td><td><span class="active-count">${activeIPsFor(t.outbound_tag)}</span></td><td><span class="flow-count">${recentFlowsFor(t.outbound_tag).length}</span></td><td class="hide-mobile">${formatTime(t.last_try_time)}</td><td class="hide-mobile">${formatTime(t.last_seen_time)}</td>`;row.onclick=()=>openFlowModal(t.outbound_tag);tb.appendChild(row)}updateHeaders()}
+async function loadMetrics(){const sm=document.getElementById('summary');try{const r=await fetch('/cgi-bin/metrics.cgi?t='+Date.now());if(!r.ok)throw new Error('HTTP '+r.status);const d=await r.json();if(d.error)throw new Error(d.error);const obs=d.observatory||{},costs=d.costs||[];tunnels=Object.values(obs);tunnels.forEach(t=>t.cost=getCost(t.outbound_tag,costs));let up=0,down=0;tunnels.forEach(t=>t.alive?up++:down++);sm.classList.remove('error');sm.innerHTML=`Всего: <b>${up+down}</b>&nbsp;&nbsp; 🟢 UP: <b>${up}</b>&nbsp;&nbsp; 🔴 DOWN: <b>${down}</b>&nbsp;&nbsp; Observatory: <b>${new Date().toLocaleTimeString()}</b>`;renderTable()}catch(e){sm.classList.add('error');sm.textContent='❌ Ошибка получения Observatory';console.error(e)}}
+async function loadFlows(){try{const r=await fetch('/cgi-bin/flows.cgi?t='+Date.now());if(!r.ok)throw new Error('HTTP '+r.status);flows=await r.json();renderTable();if(selectedOutbound)renderFlowModal()}catch(e){console.error('Flows error',e)}}
+function openFlowModal(o){selectedOutbound=o;document.getElementById('flowModal').style.display='block';renderFlowModal()}
+function closeFlowModal(){selectedOutbound=null;document.getElementById('flowModal').style.display='none'}
+function renderFlowModal(){if(!selectedOutbound)return;document.getElementById('modalTitle').textContent=selectedOutbound;let list=recentFlowsFor(selectedOutbound).sort((a,b)=>parseFlowTime(b)-parseFlowTime(a));const ips=new Set(list.map(f=>f.source_ip));document.getElementById('modalStats').innerHTML=`Active IP: <b>${ips.size}</b>&nbsp;&nbsp; Flows/60s: <b>${list.length}</b>&nbsp;&nbsp; Обновление: <b>5 сек</b>`;const tb=document.getElementById('flowBody'),empty=document.getElementById('noFlows');tb.innerHTML='';if(!list.length){empty.style.display='block';return}empty.style.display='none';for(const f of list){const r=document.createElement('tr');r.innerHTML=`<td>${escapeHtml(f.source_ip)}</td><td>${escapeHtml(f.source_port)}</td><td>${escapeHtml(f.destination)}</td><td>${escapeHtml(String(f.protocol).toUpperCase())}</td><td>${formatAge(f)}</td>`;tb.appendChild(r)}}
+function reloadAll(){loadMetrics();loadFlows()}
+function openUpdateModal(){currentGeneration=null;document.getElementById('generateResult').style.display='none';document.getElementById('applyActions').style.display='none';document.getElementById('updateModal').style.display='block'}
+function closeUpdateModal(){document.getElementById('updateModal').style.display='none'}
+function openStrategyHelp(){document.getElementById('strategyHelpModal').style.display='block'}
+function closeStrategyHelp(){document.getElementById('strategyHelpModal').style.display='none'}
+function adminHeaders(){return {'Content-Type':'application/json','X-Xray-Status-Token':document.getElementById('adminToken').value}}
+function setResult(text,ok){const el=document.getElementById('generateResult');el.style.display='block';el.className='result '+(ok?'ok':'bad');el.textContent=text}
+async function generateConfig(){const token=document.getElementById('adminToken').value.trim(),subscription=document.getElementById('subscription').value,strategy=document.getElementById('strategy').value,btn=document.getElementById('generateBtn');if(!token){setResult('❌ Введи admin token.',false);return}if(!subscription.includes('vless://')){setResult('❌ Вставь VLESS-ссылки.',false);return}btn.disabled=true;currentGeneration=null;document.getElementById('applyActions').style.display='none';setResult('⏳ Генерация и xray test...',true);try{const r=await fetch('/cgi-bin/generate.cgi',{method:'POST',headers:adminHeaders(),body:JSON.stringify({subscription,strategy})});const d=await r.json();if(!d.ok){setResult('❌ '+(d.error||'Ошибка')+'\n\n'+(d.xray_test||d.generator_output||''),false);return}currentGeneration=d.generation_id;const s=d.summary||{},warnings=(s.warnings||[]);let txt=`✅ Конфигурация сгенерирована и прошла xray test\n\nТуннелей: ${s.parsed_nodes}\nСтратегия: ${s.strategy}\nФайлы: ${(s.generated_files||[]).join(', ')}\nWarnings: ${warnings.length}`;if(warnings.length)txt+='\n\n'+warnings.join('\n');const conflicts=d.conflicting_observatory_files||[];if(conflicts.length)txt+=`\n\n⚠️ Найдены конфликтующие Observatory: ${conflicts.join(', ')}\nПри применении они будут сохранены в backup и отключены автоматически.`;txt+='\n\nРабочая конфигурация ЕЩЁ НЕ ИЗМЕНЕНА.';setResult(txt,true);document.getElementById('applyActions').style.display='flex'}catch(e){setResult('❌ Ошибка запроса: '+e,false)}finally{btn.disabled=false}}
+async function applyConfig(){if(!currentGeneration){setResult('❌ Сначала сгенерируй конфигурацию.',false);return}if(!confirm('Заменить 04_outbounds.json, 05_routing.json, 07_observatory.json и перезапустить Xray?\n\nПеред заменой будет создан backup.'))return;const btn=document.getElementById('applyBtn');btn.disabled=true;setResult('⏳ Проверка, backup, применение, restart Xray и ожидание Observatory (до ~200 сек)...',true);try{const r=await fetch('/cgi-bin/apply.cgi',{method:'POST',headers:adminHeaders(),body:JSON.stringify({generation_id:currentGeneration})});const d=await r.json();if(!d.ok){setResult('❌ '+(d.error||'Ошибка')+'\n\nBackup: '+(d.backup||'—')+'\n\n'+(d.xray_test||d.restart_output||''),false);return}{const disabled=d.disabled_conflicting_observatory_files||[];let msg=`✅ Конфигурация применена.\nXray/XKeen перезапущен.\nObservatory health-check пройден.\nBackup: ${d.backup||'—'}`;if(disabled.length)msg+=`\nОтключены конфликтующие Observatory: ${disabled.join(', ')}`;msg+=`\n\n${d.restart_output||''}`;setResult(msg,true);}currentGeneration=null;document.getElementById('applyActions').style.display='none';setTimeout(()=>reloadAll(),3000)}catch(e){setResult('❌ Ошибка запроса: '+e,false)}finally{btn.disabled=false}}
+loadMetrics();loadFlows();setInterval(loadMetrics,30000);setInterval(loadFlows,5000);
+window.onclick=e=>{if(e.target===document.getElementById('flowModal'))closeFlowModal();if(e.target===document.getElementById('updateModal'))closeUpdateModal();if(e.target===document.getElementById('strategyHelpModal'))closeStrategyHelp()};document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeFlowModal();closeUpdateModal();closeStrategyHelp()}});
+</script>
+</body>
+</html>

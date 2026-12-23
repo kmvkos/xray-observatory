@@ -87,11 +87,13 @@ while :; do
   DASHBOARD_PORT="$(ask 'Порт dashboard' "$DEFAULT_DASH_PORT")"
   valid_port "$DASHBOARD_PORT" && break
   echo "Некорректный порт. Допустимо 1..65535."
+  [ "$AUTO" = 0 ] || exit 1
 done
 while :; do
   METRICS_PORT="$(ask 'Локальный порт Xray Metrics (127.0.0.1)' "$DEFAULT_METRICS_PORT")"
   valid_port "$METRICS_PORT" && break
   echo "Некорректный порт. Допустимо 1..65535."
+  [ "$AUTO" = 0 ] || exit 1
 done
 ROUTING="$(ask 'Путь к 05_routing.json' "$DEFAULT_ROUTING")"
 ACCESS_LOG="$(ask 'Путь к Xray access.log' "$DEFAULT_ACCESS")"
@@ -246,7 +248,7 @@ TARGET_LISTEN="127.0.0.1:$METRICS_PORT"
 if [ -n "$METRICS_FILE" ]; then
   echo "Обнаружен Xray Metrics: $DETECTED_METRICS_LISTEN в $METRICS_FILE"
   if [ "$DETECTED_METRICS_LISTEN" != "$TARGET_LISTEN" ]; then
-    if yesno "Изменить Metrics listen на $TARGET_LISTEN?" Y; then
+    if [ "$AUTO" = 0 ] && yesno "Изменить Metrics listen на $TARGET_LISTEN?" Y; then
       mkdir -p "$BACKUP$(dirname "$METRICS_FILE")"
       cp -a "$METRICS_FILE" "$BACKUP$METRICS_FILE"
       TMP="$METRICS_FILE.xray-status-new"
@@ -321,6 +323,31 @@ printf 'Backup:      %s\n' "$BACKUP"
 printf '============================================================\n'
 
 if [ "$START_OK" = "1" ]; then
+  # The listening port alone is not proof of installation: verify all delivered
+  # static routes against local package bytes and confirm that the CGI executes.
+  /opt/bin/python3 - "$ROUTER_IP" "$DASHBOARD_PORT" "$HERE" <<'PYHEALTH' || exit 1
+import json, pathlib, sys, time, urllib.request
+host, port, src = sys.argv[1:]
+base = f"http://{host}:{port}"
+root = pathlib.Path(src) / "root/opt/www/xray-status"
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+for attempt in range(6):
+    try:
+        for route, name in (("/", "index.html"), ("/control.html","control.html"), ("/legacy.html","legacy.html"), ("/control.js","control.js"), ("/control.css","control.css")):
+            with opener.open(base + route, timeout=3) as r:
+                if r.read() != (root / name).read_bytes():
+                    raise RuntimeError(f"Incorrect content at {route}")
+        request = urllib.request.Request(base + "/cgi-bin/control.cgi", data=b'{"action":"system"}', headers={"Content-Type":"application/json"})
+        with opener.open(request,timeout=8) as r:
+            if not json.load(r).get("ok"):
+                raise RuntimeError("Control CGI failed")
+        print("HTTP health check OK: /, /control.html, /legacy.html, CSS, JS and CGI")
+        break
+    except Exception as e:
+        print(f"HTTP health check {attempt+1}/6: {e}",file=sys.stderr)
+        if attempt == 5: sys.exit(1)
+        time.sleep(1)
+PYHEALTH
   /opt/etc/init.d/S81xray-observatory-history start
   cp "$HERE/VERSION" /opt/lib/xray-status/VERSION
   SUCCESS=1

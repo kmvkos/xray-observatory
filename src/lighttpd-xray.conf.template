@@ -13,3 +13,12 @@ cgi.assign = (
 )
 
 server.errorlog = "/opt/var/log/lighttpd-xray.log"
+
+# Static assets must be served with proper MIME types.
+mimetype.assign = (
+  ".html" => "text/html; charset=utf-8",
+  ".css" => "text/css; charset=utf-8",
+  ".js" => "application/javascript; charset=utf-8",
+  ".json" => "application/json",
+  "" => "application/octet-stream"
+)

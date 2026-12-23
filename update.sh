@@ -3,11 +3,14 @@ PATH=/opt/bin:/opt/sbin:/usr/bin:/usr/sbin:/bin:/sbin
 export PATH
 set -u
 
-REF="${OBS_REF:-}"
-if [ -z "$REF" ] && [ -r /opt/etc/xray-status/update.ref ]; then REF="$(cat /opt/etc/xray-status/update.ref)"; fi
-REF="${REF:-main}"
+REF="${OBS_REF:-main}"
 case "$REF" in main|develop-v9) ;; *) echo "Unsupported update channel"; exit 1 ;; esac
-RAW_BASE="https://raw.githubusercontent.com/kmvkos/xray-observatory/$REF"
+REV="${OBS_COMMIT:-$REF}"
+if [ "$REV" != "$REF" ]; then
+  case "$REV" in *[!0-9a-f]*|'') echo "Invalid commit"; exit 1 ;; esac
+  [ "${#REV}" = 40 ] || exit 1
+fi
+RAW_BASE="https://raw.githubusercontent.com/kmvkos/xray-observatory/$REV"
 LOCK="/opt/var/run/xray-observatory-update.lock"
 TMP="/opt/tmp/xray-observatory-update.$$"
 CHECK_ONLY=0
@@ -62,7 +65,7 @@ if [ "$CHECK_ONLY" = "1" ]; then
   exit 0
 fi
 
-if [ "$INSTALLED" = "$LATEST" ] && [ "$FORCE" != "1" ]; then
+if [ "$INSTALLED" = "$LATEST" ] && [ "$FORCE" != "1" ] && [ -f /opt/www/xray-status/control.html ] && [ -f /opt/www/xray-status/legacy.html ]; then
   echo "Already up to date. Use --force to reinstall."
   exit 0
 fi
@@ -90,12 +93,14 @@ SRC="$(find "$TMP/src" -maxdepth 1 -type d -name 'xray-observatory-*' | head -n 
 [ -f "$SRC/install.sh" ] || { echo "install.sh not found in package"; exit 1; }
 
 [ "$(tr -d '\r\n ' < "$SRC/VERSION")" = "$LATEST" ] || { echo "Package VERSION mismatch"; exit 1; }
+download "$RAW_BASE/update.sh" "$TMP/update.sh" || exit 1
+sh -n "$TMP/update.sh" || exit 1
 echo "Installing $LATEST from GitHub..."
 cd "$SRC" || exit 1
 sh ./install.sh --yes || exit $?
 
 # Package may contain an older updater. Always restore the current updater from GitHub.
-download "$RAW_BASE/update.sh" /opt/bin/xray-observatory-update.new || {
+cp "$TMP/update.sh" /opt/bin/xray-observatory-update.new || {
   echo "Installed, but failed to refresh updater."
   exit 1
 }

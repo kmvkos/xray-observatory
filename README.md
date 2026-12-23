@@ -115,7 +115,7 @@ XRAY_LOCATION_ASSET=/opt/etc/xray/dat /opt/sbin/xray run -test -confdir /opt/etc
 
 При ошибке не перезапускайте Xray до исправления конфигурации.
 
-Стабильная версия (main): **8.2**
+Текущая версия (main): **9.0.1**
 
 ## Сборка из исходников
 
@@ -125,21 +125,19 @@ XRAY_LOCATION_ASSET=/opt/etc/xray/dat /opt/sbin/xray run -test -confdir /opt/etc
 
 Не публикуйте административный токен, VLESS UUID и рабочие конфигурации. Не открывайте порт панели в интернет.
 
-## Control Center 9.0 RC1 (ветка develop-v9)
+## Control Center 9.0.1
 
-Экспериментальная версия. Стабильная v8.2 остаётся в main.
-После успешной сборки в Actions установить тестовую версию поверх 8.2:
+Основная ветка main. Для перехода с v8.2 или RC:
 
 ```sh
 cd /opt/tmp
-curl -fL https://raw.githubusercontent.com/kmvkos/xray-observatory/develop-v9/install-from-github.sh -o install-v9.sh
-OBS_REF=develop-v9 sh ./install-v9.sh
+curl -fL https://raw.githubusercontent.com/kmvkos/xray-observatory/main/install-from-github.sh -o install-v9.sh
+OBS_REF=main sh ./install-v9.sh --yes
 ```
 
-Перейдите по ссылке Control Center на привычной странице панели или откройте
-`/control.html`. Текущий admin.token используется без нового логина.
+Control Center открывается по привычному адресу `/` (также `/control.html`). Старый экран и генератор — `/legacy.html`. Текущий admin.token используется без нового логина.
 Существующий экран мониторинга и генератор оставлены.
-Канал обновлений сохраняется в /opt/etc/xray-status/update.ref.
+По умолчанию updater использует main.
 
 - История Observatory: фоновый сбор раз в минуту, до 7 дней / 32 MiB,
   статистика uptime по полученным наблюдениям; график выбранного узла.
@@ -157,4 +155,4 @@ OBS_REF=develop-v9 sh ./install-v9.sh
 - Уведомления и отдельная авторизация отсутствуют.
 
 Перед установкой сохраните текущую панель и конфигурацию Xray.
-Пакет проходит синтаксические и модульные тесты, но RC требует теста на реальном Keenetic.
+Пакет проходит синтаксические и модульные тесты, но требуется проверка на реальном Keenetic. Установщик проверяет HTTP-ответы до записи VERSION; при ошибке откатывается.

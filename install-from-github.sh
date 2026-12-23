@@ -3,11 +3,14 @@ PATH=/opt/bin:/opt/sbin:/usr/bin:/usr/sbin:/bin:/sbin
 export PATH
 set -u
 
-REF="${OBS_REF:-}"
-if [ -z "$REF" ] && [ -r /opt/etc/xray-status/update.ref ]; then REF="$(cat /opt/etc/xray-status/update.ref)"; fi
-REF="${REF:-main}"
+REF="${OBS_REF:-main}"
 case "$REF" in main|develop-v9) ;; *) echo "Unsupported update channel"; exit 1 ;; esac
-RAW_BASE="https://raw.githubusercontent.com/kmvkos/xray-observatory/$REF"
+REV="${OBS_COMMIT:-$REF}"
+if [ "$REV" != "$REF" ]; then
+  case "$REV" in *[!0-9a-f]*|'') echo "Invalid commit"; exit 1 ;; esac
+  [ "${#REV}" = 40 ] || exit 1
+fi
+RAW_BASE="https://raw.githubusercontent.com/kmvkos/xray-observatory/$REV"
 TMP="/opt/tmp/xray-observatory-bootstrap.$$"
 
 cleanup() { rm -rf "$TMP"; }
@@ -31,7 +34,10 @@ download() {
   return 1
 }
 
-echo "Downloading Xray Observatory Dashboard..."
+case "${1:-}" in ""|--yes) ;; *) echo "Usage: $0 [--yes]"; exit 2 ;; esac
+echo "Downloading Xray Observatory Dashboard from $REF ($REV)..."
+download "$RAW_BASE/VERSION" "$TMP/VERSION" || exit 1
+LATEST="$(tr -d '\r\n ' < "$TMP/VERSION")"
 download "$RAW_BASE/SHA256SUMS" "$TMP/SHA256SUMS" || exit 1
 download "$RAW_BASE/package/xray-observatory.tar.gz" "$TMP/package.tar.gz" || exit 1
 
@@ -53,11 +59,14 @@ SRC="$(find "$TMP/src" -maxdepth 1 -type d -name 'xray-observatory-*' | head -n 
 [ -n "$SRC" ] || SRC="$TMP/src"
 [ -f "$SRC/install.sh" ] || { echo "install.sh not found"; exit 1; }
 
+[ "$(tr -d '\r\n ' < "$SRC/VERSION")" = "$LATEST" ] || { echo "Package VERSION mismatch"; exit 1; }
+download "$RAW_BASE/update.sh" "$TMP/update.sh" || exit 1
+sh -n "$TMP/update.sh" || exit 1
 cd "$SRC" || exit 1
-sh ./install.sh || exit $?
+sh ./install.sh "$@" || exit $?
 printf "%s\n" "$REF" > /opt/etc/xray-status/update.ref || exit 1
 
-download "$RAW_BASE/update.sh" /opt/bin/xray-observatory-update.new || {
+cp "$TMP/update.sh" /opt/bin/xray-observatory-update.new || {
   echo "Dashboard installed, but updater download failed."
   exit 1
 }
