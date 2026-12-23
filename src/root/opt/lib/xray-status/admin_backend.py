@@ -1,6 +1,7 @@
 #!/opt/bin/python3
 import fcntl, hmac, json, os, re, shutil, subprocess, sys, time, uuid, urllib.request
 from pathlib import Path
+from xray_json import load as load_xray_json
 
 BASE = Path('/opt/var/lib/xray-status')
 STAGING = BASE / 'staging'
@@ -92,7 +93,7 @@ def get_metrics_port():
     try:
         for cfg in sorted(CONFIG_DIR.glob('*.json')):
             try:
-                data = json.loads(cfg.read_text(encoding='utf-8'))
+                data = load_xray_json(cfg)
             except Exception:
                 continue
             listen = ((data.get('metrics') or {}).get('listen') or '')
@@ -241,7 +242,7 @@ def conflicting_observatory_files(root):
         if cfg.name == '07_observatory.json':
             continue
         try:
-            data = json.loads(cfg.read_text(encoding='utf-8'))
+            data = load_xray_json(cfg)
         except Exception:
             continue
         if isinstance(data, dict) and 'observatory' in data:
@@ -260,7 +261,7 @@ def remove_conflicting_observatories(root):
 def expected_observatory_tags(root):
     cfg = Path(root) / '07_observatory.json'
     try:
-        data = json.loads(cfg.read_text(encoding='utf-8'))
+        data = load_xray_json(cfg)
         tags = ((data.get('observatory') or {}).get('subjectSelector') or [])
         return [str(x) for x in tags if str(x)]
     except Exception:

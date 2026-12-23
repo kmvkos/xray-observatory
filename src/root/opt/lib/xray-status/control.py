@@ -21,6 +21,7 @@ import time
 import urllib.request
 from pathlib import Path
 import admin_backend as core
+from xray_json import load as load_xray_json
 
 STATE = core.BASE / 'control'
 HISTORY = STATE / 'history'
@@ -54,7 +55,7 @@ def lock(name, blocking=False):
         yield
 
 def load(path):
-    return json.loads(path.read_text(encoding='utf-8'))
+    return load_xray_json(path)
 
 def write(path, value):
     tmp = path.with_name(path.name + '.tmp')
@@ -158,21 +159,67 @@ def history(hours, tag):
     return {'nodes':[{'tag':k,'samples':v[0],'uptime':round(100*v[1]/v[0],2),'avg':round(v[2]/v[3],1) if v[3] else None} for k,v in sorted(counts.items())],
             'points':points[::stride]}
 
-def clients():
-    p=settings().get('ACCESS_LOG',LOGS['access'])
-    rows=collections.defaultdict(lambda:{'flows':0,'tunnels':set(),'last':0})
+def flow_data(seconds=60):
+    opts=settings()
+    p=Path(opts.get('ACCESS_LOG',LOGS['access']))
     now=time.time()
-    for line in tail(p,512*1024).splitlines():
-        m=re.search(r'^(\d{4}/\d\d/\d\d) (\d\d:\d\d:\d\d)(?:\.\d+)? from (\S+) accepted \S+ \[\S+ -> ([^\]]+)\]',line)
+    rows=[]
+    latest=None
+    parsed=0
+    # Match the access.log format used by the classic dashboard, including IPv6.
+    pattern=re.compile(r'^(\d{4}[-/]\d\d[-/]\d\d)[ T](\d\d:\d\d:\d\d(?:\.\d+)?)(?:Z)?\s+from\s+(\S+)\s+accepted\s+(\S+)\s+\[([^\]]+)\]')
+    readable=True
+    limited=False
+    try:
+        with p.open('rb') as f:
+            size=f.seek(0,2); limited=size>2*1024*1024
+            f.seek(max(0,size-2*1024*1024))
+            if limited: f.readline()
+            lines=f.read().decode('utf-8','replace').splitlines()
+    except OSError:
+        readable=False; lines=[]
+    for line in lines:
+        m=pattern.match(line)
         if not m: continue
         try:
-            t=datetime.datetime.strptime(m[1]+' '+m[2],'%Y/%m/%d %H:%M:%S').timestamp()
-            source=m[3].removeprefix('tcp:').removeprefix('udp:').rsplit(':',1)[0].strip('[]')
-            ipaddress.ip_address(source)
-        except ValueError: continue
-        if not -5<=now-t<=60: continue
-        r=rows[source];r['flows']+=1;r['tunnels'].add(m[4]);r['last']=max(r['last'],t)
-    return [{'ip':k,**v,'tunnels':sorted(v['tunnels'])} for k,v in sorted(rows.items())]
+            dt=datetime.datetime.fromisoformat(m[1].replace('/','-')+'T'+m[2])
+            # Xray access timestamps were interpreted as UTC by v8.
+            if opts.get('ACCESS_LOG_TZ','UTC').upper()!='LOCAL':
+                dt=dt.replace(tzinfo=datetime.timezone.utc)
+            t=dt.timestamp()
+            source=re.sub(r'^(tcp|udp):','',m[3])
+            ip,port=source.rsplit(':',1)
+            ip=str(ipaddress.ip_address(ip.strip('[]')))
+            protocol,sep,dest=m[4].partition(':')
+            tag=re.split(r'\s+(?:->|>>)\s+',m[5])[-1].strip()
+        except (ValueError,OverflowError): continue
+        parsed+=1; latest=max(t,latest or t)
+        if not -5<=now-t<=seconds: continue
+        rows.append({'date':m[1], 'time':m[2], 'timestamp':t,'source_ip':ip,'source_port':port,'protocol':protocol if sep else '', 'destination':dest if sep else protocol,'outbound':tag})
+    clients=collections.defaultdict(lambda:{'flows':0,'tunnels':set(),'last':0})
+    counts=collections.defaultdict(lambda:{'flows':0,'ips':set()})
+    for f in rows:
+        r=clients[f['source_ip']];r['flows']+=1;r['tunnels'].add(f['outbound']);r['last']=max(r['last'],f['timestamp'])
+        c=counts[f['outbound']];c['flows']+=1;c['ips'].add(f['source_ip'])
+    return {'clients':[{'ip':k,**v,'tunnels':sorted(v['tunnels'])} for k,v in sorted(clients.items())],
+            'counts':{k:{'flows':v['flows'],'active_ips':len(v['ips'])} for k,v in counts.items()},
+            'flows':rows[-2000:], 'readable':readable,'parsed':parsed,'latest':latest,'limited':limited,'seconds':seconds,'truncated':len(rows)>2000}
+
+def clients():
+    return flow_data()['clients']
+
+def metrics_data():
+    raw=core.metrics_json(core.get_metrics_port())
+    result={'observatory':(raw or {}).get('observatory') or {},'costs':[],'warnings':[]}
+    if raw is None: result['error']='Xray Metrics недоступен'
+    try:
+        route=Path(settings().get('ROUTING',str(core.CONFIG_DIR/'05_routing.json')))
+        for bal in load(route).get('routing',{}).get('balancers',[]):
+            if bal.get('strategy',{}).get('type')=='leastLoad':
+                result['costs'].extend(bal['strategy'].get('settings',{}).get('costs',[]))
+    except (OSError,ValueError) as e:
+        result['warnings'].append(str(e))
+    return result
 
 def config_files():
     return {p.name:load(p) for p in sorted(core.CONFIG_DIR.glob('*.json')) if p.is_file()}
@@ -235,11 +282,22 @@ def commit_configs(changes, full=False, already_locked=False):
                 raise RuntimeError(f'Rollback {name}: {rollback}; {e}') from e
 
 def tunnel_info():
-    cfg=config_files()
-    out=[{'tag':v.get('tag'),'protocol':v.get('protocol'),'server':(v.get('settings') or {}).get('address')}
-         for doc in cfg.values() for v in doc.get('outbounds',[]) if v.get('protocol')=='vless']
-    routing=cfg.get('05_routing.json',{}).get('routing',{})
-    return {'outbounds':out,'balancers':routing.get('balancers',[])}
+    docs={};warnings=[]
+    for p in sorted(core.CONFIG_DIR.glob('*.json')):
+        try:
+            doc=load(p)
+            if not isinstance(doc,dict): raise ValueError('Ожидается объект JSON')
+            docs[p.name]=doc
+        except (OSError,ValueError) as e: warnings.append(f'{p.name}: {e}')
+    out=[]
+    for doc in docs.values():
+        for v in doc.get('outbounds',[]):
+            if v.get('protocol') not in ('vless','vmess','trojan','shadowsocks','socks','http','wireguard'): continue
+            opts=v.get('settings') or {}; servers=opts.get('vnext') or opts.get('servers') or []
+            address=opts.get('address') or (servers[0].get('address') if servers else None)
+            if v.get('tag'): out.append({'tag':v['tag'],'protocol':v['protocol'],'server':address})
+    routing=docs.get('05_routing.json',{}).get('routing',{})
+    return {'outbounds':out,'balancers':routing.get('balancers',[]),'warnings':warnings}
 
 def tunnel_change(data):
     with lock('apply'):
@@ -247,7 +305,9 @@ def tunnel_change(data):
 
 def tunnel_change_locked(data):
     cfg=load(core.CONFIG_DIR/'05_routing.json')
-    tags={v['tag'] for v in tunnel_info()['outbounds']}
+    info=tunnel_info()
+    if info['warnings']: raise ValueError('Исправьте ошибки конфигов перед изменением балансировки')
+    tags={v['tag'] for v in info['outbounds'] if v['protocol']=='vless'}
     tag=data.get('tag')
     if tag not in tags: raise ValueError('Туннель не найден')
     bal=next((x for x in cfg['routing']['balancers'] if x.get('tag')==data.get('balancer')),None)
@@ -401,6 +461,8 @@ def dispatch(data):
     if action=='system': return system()
     if action=='history': return history(min(168,max(1,int(data.get('hours',24)))),str(data.get('tag','')))
     if action=='clients': return clients()
+    if action=='flows': return flow_data(min(3600,max(60,int(data.get('seconds',60)))))
+    if action=='metrics': return metrics_data()
     if action=='tunnels': return tunnel_info()
     if action=='stats': return stats()
     # Existing token, no new account/login. Sensitive reads also restricted.
@@ -445,6 +507,9 @@ def main():
                     except Exception as e: print(e,file=sys.stderr,flush=True)
                     time.sleep(60)
         elif sys.argv[1]=='update-worker': update_worker()
+        elif sys.argv[1] in ('metrics-cgi','flows-cgi'):
+            print('Content-Type: application/json\nCache-Control: no-store\n')
+            print(json.dumps(metrics_data() if sys.argv[1]=='metrics-cgi' else flow_data(3600)['flows'],ensure_ascii=False))
         return
     try:
         if os.environ.get('REQUEST_METHOD')!='POST': core.fail('POST required','405 Method Not Allowed')

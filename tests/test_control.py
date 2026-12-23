@@ -39,4 +39,28 @@ class ControlTests(unittest.TestCase):
             with self.assertRaises(PermissionError):c.dispatch({'action':'export'})
     def test_local_subscription_rejected(self):
         with self.assertRaises(ValueError):c.fetch_subscription('http://127.0.0.1')
+    def test_jsonc_tunnels_and_costs(self):
+        (c.core.CONFIG_DIR/'04_outbounds.json').write_text('{\n // XKeen comments\n "outbounds":[{"tag":"A","protocol":"vless","settings":{"vnext":[{"address":"example.invalid"}]}},],\n "note":"https://example.invalid/a/*b*/",\n}')
+        (c.core.CONFIG_DIR/'05_routing.json').write_text('{/* routing */"routing":{"balancers":[{"tag":"b","strategy":{"type":"leastLoad","settings":{"costs":[{"match":"A","value":12}]}}}]}}')
+        (c.core.CONFIG_DIR/'99_broken.json').write_text('{invalid')
+        self.assertEqual(c.load(c.core.CONFIG_DIR/'04_outbounds.json')['note'],'https://example.invalid/a/*b*/')
+        t=c.tunnel_info()
+        self.assertEqual(t['outbounds'][0]['server'],'example.invalid')
+        self.assertIn('99_broken.json',t['warnings'][0])
+        with patch.object(c.core,'metrics_json',return_value={'observatory':{'A':{'alive':True,'delay':10}}}):
+            self.assertEqual(c.metrics_data()['costs'][0]['value'],12)
+    def test_flows_utc_ipv6_and_windows(self):
+        p=self.root/'access.log';p.write_text('2026/12/23 15:00:00.123 from 10.1.1.2:3000 accepted tcp:example.invalid:443 [in -> A]\n2026/12/23 15:00:01 from tcp:[2001:db8::1]:4000 accepted udp:example.invalid:53 [in >> A]\n2026/12/23 14:50:00 from 10.1.1.3:5000 accepted tcp:example.invalid:443 [in -> B]\n')
+        now=c.datetime.datetime(2026,12,23,15,0,20,tzinfo=c.datetime.timezone.utc).timestamp()
+        with patch.object(c,'settings',return_value={'ACCESS_LOG':str(p)}),patch.object(c.time,'time',return_value=now):
+            d=c.flow_data()
+            self.assertEqual(d['counts']['A'],{'flows':2,'active_ips':2})
+            self.assertEqual(len(d['clients']),2)
+            self.assertEqual(len(c.flow_data(900)['clients']),3)
+    def test_metrics_survive_bad_routing(self):
+        (c.core.CONFIG_DIR/'05_routing.json').write_text('{bad')
+        with patch.object(c.core,'metrics_json',return_value={'observatory':{'A':{'alive':True}}}):
+            d=c.metrics_data()
+            self.assertTrue(d['observatory']['A']['alive'])
+            self.assertTrue(d['warnings'])
 if __name__=='__main__':unittest.main()

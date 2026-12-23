@@ -47,6 +47,19 @@ old_value() {
   sed -n "s/^${KEY}=//p" "$SETTINGS_FILE" | tail -n 1 | sed "s/^'//;s/'$//"
 }
 
+# Xray accepts JSONC; use the same parser as the dashboard.
+metrics_listen() {
+  PYTHONPATH="$HERE/root/opt/lib/xray-status" /opt/bin/python3 - "$1" <<'PYMETRICS'
+import sys
+from pathlib import Path
+from xray_json import load
+try:
+    print((load(Path(sys.argv[1])).get('metrics') or {}).get('listen') or '')
+except (OSError, ValueError):
+    pass
+PYMETRICS
+}
+
 # Defaults from an existing installation when possible.
 DEFAULT_IP="$(old_value ROUTER_IP)"
 [ -n "$DEFAULT_IP" ] || DEFAULT_IP="$(sed -n 's/^[[:space:]]*server.bind[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' /opt/etc/lighttpd-xray.conf 2>/dev/null | tail -n 1)"
@@ -58,10 +71,10 @@ DEFAULT_DASH_PORT="$(old_value DASHBOARD_PORT)"
 
 METRICS_FILE=""
 DETECTED_METRICS_LISTEN=""
-if command -v jq >/dev/null 2>&1; then
+if [ -x /opt/bin/python3 ]; then
   for f in "$CONFIG_DIR"/*.json; do
     [ -f "$f" ] || continue
-    v="$(jq -r '.metrics.listen // empty' "$f" 2>/dev/null | head -n 1)"
+    v="$(metrics_listen "$f" 2>/dev/null)"
     if [ -n "$v" ]; then
       METRICS_FILE="$f"
       DETECTED_METRICS_LISTEN="$v"
@@ -78,6 +91,8 @@ fi
 DEFAULT_ROUTING="$(old_value ROUTING)"
 [ -n "$DEFAULT_ROUTING" ] || DEFAULT_ROUTING="$CONFIG_DIR/05_routing.json"
 STATS_API="$(old_value STATS_API)"
+ACCESS_LOG_TZ="$(old_value ACCESS_LOG_TZ)"
+case "$ACCESS_LOG_TZ" in LOCAL) ;; *) ACCESS_LOG_TZ=UTC ;; esac
 DEFAULT_ACCESS="$(old_value ACCESS_LOG)"
 [ -n "$DEFAULT_ACCESS" ] || DEFAULT_ACCESS="/opt/var/log/xray/access.log"
 
@@ -123,7 +138,7 @@ METRICS_FILE=""
 DETECTED_METRICS_LISTEN=""
 for f in "$CONFIG_DIR"/*.json; do
   [ -f "$f" ] || continue
-  v="$(/opt/bin/jq -r '.metrics.listen // empty' "$f" 2>/dev/null | head -n 1)"
+  v="$(metrics_listen "$f" 2>/dev/null)"
   if [ -n "$v" ]; then
     METRICS_FILE="$f"
     DETECTED_METRICS_LISTEN="$v"
@@ -226,6 +241,7 @@ DASHBOARD_PORT='$DASHBOARD_PORT'
 METRICS_PORT='$METRICS_PORT'
 ROUTING='$ROUTING'
 ACCESS_LOG='$ACCESS_LOG'
+ACCESS_LOG_TZ='$ACCESS_LOG_TZ'
 STATS_API='$STATS_API'
 CFG
 chmod 600 "$SETTINGS_FILE"
@@ -341,7 +357,12 @@ for attempt in range(6):
         with opener.open(request,timeout=8) as r:
             if not json.load(r).get("ok"):
                 raise RuntimeError("Control CGI failed")
-        print("HTTP health check OK: /, /control.html, /legacy.html, CSS, JS and CGI")
+        for action in ("tunnels", "flows", "metrics"):
+            request = urllib.request.Request(base + "/cgi-bin/control.cgi", data=json.dumps({"action":action}).encode(), headers={"Content-Type":"application/json"})
+            with opener.open(request,timeout=10) as r:
+                if not json.load(r).get("ok"):
+                    raise RuntimeError(f"Control CGI failed: {action}")
+        print("HTTP health check OK: static routes and system/tunnels/flows/metrics CGI")
         break
     except Exception as e:
         print(f"HTTP health check {attempt+1}/6: {e}",file=sys.stderr)

@@ -67,7 +67,7 @@
 let tunnels=[],flows=[],sortKey='delay',sortDirection=1,selectedOutbound=null,currentGeneration=null;
 function escapeHtml(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function formatTime(ts){return ts?new Date(ts*1000).toLocaleString():'—'}
-function parseFlowTime(f){try{const d=f.date.replace(/\//g,'-'),p=f.time.split('.');let ms=(p[1]||'000').substring(0,3);while(ms.length<3)ms+='0';return new Date(d+'T'+p[0]+'.'+ms+'Z')}catch(e){return new Date(0)}}
+function parseFlowTime(f){if(Number.isFinite(f.timestamp))return new Date(f.timestamp*1000);try{const d=f.date.replace(/\//g,'-'),p=f.time.split('.');let ms=(p[1]||'000').substring(0,3);while(ms.length<3)ms+='0';return new Date(d+'T'+p[0]+'.'+ms+'Z')}catch(e){return new Date(0)}}
 function flowAgeMs(f){return Date.now()-parseFlowTime(f).getTime()}
 function isRecentFlow(f){const a=flowAgeMs(f);return a>=-5000&&a<=60000}
 function formatAge(f){const a=flowAgeMs(f);if(a<0)return'только что';const s=Math.floor(a/1000);return s<60?s+' сек назад':Math.floor(s/60)+' мин назад'}
