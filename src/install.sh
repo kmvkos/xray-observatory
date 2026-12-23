@@ -5,8 +5,8 @@ set -eu
 AUTO=0
 case "${1:-}" in --yes) AUTO=1 ;; "") ;; *) echo "Usage: $0 [--yes]" >&2; exit 1 ;; esac
 
-HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-STAMP="$(date +%Y%m%d-%H%M%S)"
+case "$0" in */*) HERE="$(CDPATH= cd -- "${0%/*}" && pwd)" ;; *) HERE="$(pwd)" ;; esac
+STAMP="$(date +%Y%m%d-%H%M%S)-$$"
 BACKUP="/opt/var/backups/xray-status-install-$STAMP"
 CONFIG_DIR="/opt/etc/xray/configs"
 SETTINGS_DIR="/opt/etc/xray-status"
@@ -77,6 +77,7 @@ fi
 
 DEFAULT_ROUTING="$(old_value ROUTING)"
 [ -n "$DEFAULT_ROUTING" ] || DEFAULT_ROUTING="$CONFIG_DIR/05_routing.json"
+STATS_API="$(old_value STATS_API)"
 DEFAULT_ACCESS="$(old_value ACCESS_LOG)"
 [ -n "$DEFAULT_ACCESS" ] || DEFAULT_ACCESS="/opt/var/log/xray/access.log"
 
@@ -106,9 +107,10 @@ if ! yesno 'Продолжить установку/обновление?' Y; th
 fi
 
 mkdir -p "$BACKUP" /opt/var/log /opt/var/run "$SETTINGS_DIR" /opt/var/lib/xray-status/staging /opt/var/lib/xray-status/backups
-chmod 700 "$SETTINGS_DIR" /opt/var/lib/xray-status /opt/var/lib/xray-status/staging /opt/var/lib/xray-status/backups
+chmod 700 "$BACKUP" "$SETTINGS_DIR" /opt/var/lib/xray-status /opt/var/lib/xray-status/staging /opt/var/lib/xray-status/backups
 
-if command -v opkg >/dev/null 2>&1; then
+if ! command -v python3 >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1 || [ ! -x /opt/sbin/lighttpd ] || ! command -v dirname >/dev/null 2>&1; then
+  command -v opkg >/dev/null 2>&1 || exit 1
   echo "\nУстановка зависимостей..."
   opkg update || { echo "Ошибка opkg update"; exit 1; }
   opkg install python3 jq lighttpd lighttpd-mod-cgi coreutils-dirname || { echo "Ошибка установки зависимостей"; exit 1; }
@@ -127,6 +129,57 @@ for f in "$CONFIG_DIR"/*.json; do
   fi
 done
 
+# Backup current dashboard/config pieces.
+for p in \
+  /opt/www/xray-status \
+  /opt/lib/xray-status \
+  /opt/etc/lighttpd-xray.conf \
+  /opt/etc/init.d/S80xray-status \
+  /opt/etc/init.d/S81xray-observatory-history \
+  "$SETTINGS_FILE" \
+  "$TOKEN_FILE"; do
+  if [ -e "$p" ]; then
+    mkdir -p "$BACKUP$(dirname "$p")"
+    cp -a "$p" "$BACKUP$p"
+  fi
+done
+
+# Keep a complete backup before stopping the old service.
+OLD_METRICS_FILE="$METRICS_FILE"
+OLD_METRICS_CREATED=0
+if [ -z "$OLD_METRICS_FILE" ]; then
+  [ ! -e "$CONFIG_DIR/06_metrics.json" ] || { echo "Existing 06_metrics.json has no recognizable metrics; refusing overwrite"; exit 1; }
+  OLD_METRICS_CREATED=1
+fi
+if [ -n "$OLD_METRICS_FILE" ]; then
+  mkdir -p "$BACKUP$(dirname "$OLD_METRICS_FILE")"
+  cp -a "$OLD_METRICS_FILE" "$BACKUP$OLD_METRICS_FILE"
+fi
+SUCCESS=0
+METRICS_RESTARTED=0
+rollback_install() {
+  rc=$?
+  trap - EXIT INT TERM
+  if [ "$SUCCESS" != 1 ]; then
+    echo "Installation failed; restoring dashboard from $BACKUP" >&2
+    set +e
+    [ ! -x /opt/etc/init.d/S81xray-observatory-history ] || /opt/etc/init.d/S81xray-observatory-history stop
+    [ ! -x /opt/etc/init.d/S80xray-status ] || /opt/etc/init.d/S80xray-status stop
+    for p in /opt/www/xray-status /opt/lib/xray-status /opt/etc/lighttpd-xray.conf /opt/etc/init.d/S80xray-status /opt/etc/init.d/S81xray-observatory-history "$SETTINGS_FILE" "$TOKEN_FILE"; do
+      rm -rf "$p"
+      [ ! -e "$BACKUP$p" ] || cp -a "$BACKUP$p" "$p"
+    done
+    if [ "$OLD_METRICS_CREATED" = 1 ]; then rm -f "$CONFIG_DIR/06_metrics.json"; else cp -a "$BACKUP$OLD_METRICS_FILE" "$OLD_METRICS_FILE"; fi
+    [ "$METRICS_RESTARTED" = 0 ] || /opt/sbin/xkeen -restart >/opt/var/log/xray-status-install-rollback.log 2>&1
+    [ ! -x /opt/etc/init.d/S80xray-status ] || /opt/etc/init.d/S80xray-status start
+    [ ! -x /opt/etc/init.d/S81xray-observatory-history ] || /opt/etc/init.d/S81xray-observatory-history start
+    [ "$rc" != 0 ] || rc=1
+  fi
+  exit "$rc"
+}
+trap rollback_install EXIT
+trap 'exit 130' INT TERM
+[ ! -x /opt/etc/init.d/S81xray-observatory-history ] || /opt/etc/init.d/S81xray-observatory-history stop
 # Stop the previously installed dashboard before replacing files.
 if [ -x /opt/etc/init.d/S80xray-status ]; then
   /opt/etc/init.d/S80xray-status stop 2>/dev/null || true
@@ -156,24 +209,11 @@ if [ -n "$LISTENER" ]; then
   esac
 fi
 
-# Backup current dashboard/config pieces.
-for p in \
-  /opt/www/xray-status \
-  /opt/lib/xray-status \
-  /opt/etc/lighttpd-xray.conf \
-  /opt/etc/init.d/S80xray-status \
-  "$SETTINGS_FILE" \
-  "$TOKEN_FILE"; do
-  if [ -e "$p" ]; then
-    mkdir -p "$BACKUP$(dirname "$p")"
-    cp -a "$p" "$BACKUP$p"
-  fi
-done
-
 mkdir -p /opt/www/xray-status/cgi-bin /opt/lib/xray-status /opt/etc/init.d
 cp -a "$HERE/root/opt/www/xray-status/." /opt/www/xray-status/
 cp -a "$HERE/root/opt/lib/xray-status/." /opt/lib/xray-status/
 cp -a "$HERE/root/opt/etc/init.d/S80xray-status" /opt/etc/init.d/S80xray-status
+cp -a "$HERE/root/opt/etc/init.d/S81xray-observatory-history" /opt/etc/init.d/S81xray-observatory-history
 
 sed -e "s/__ROUTER_IP__/$ROUTER_IP/g" -e "s/__DASHBOARD_PORT__/$DASHBOARD_PORT/g" \
   "$HERE/lighttpd-xray.conf.template" > /opt/etc/lighttpd-xray.conf
@@ -184,6 +224,7 @@ DASHBOARD_PORT='$DASHBOARD_PORT'
 METRICS_PORT='$METRICS_PORT'
 ROUTING='$ROUTING'
 ACCESS_LOG='$ACCESS_LOG'
+STATS_API='$STATS_API'
 CFG
 chmod 600 "$SETTINGS_FILE"
 
@@ -196,7 +237,7 @@ PY
 fi
 chmod 600 "$TOKEN_FILE"
 
-chmod +x /opt/www/xray-status/cgi-bin/*.cgi /opt/lib/xray-status/*.py /opt/etc/init.d/S80xray-status
+chmod +x /opt/www/xray-status/cgi-bin/*.cgi /opt/lib/xray-status/*.py /opt/etc/init.d/S80xray-status /opt/etc/init.d/S81xray-observatory-history
 
 METRICS_CHANGED=0
 METRICS_WAS_CREATED=0
@@ -236,7 +277,7 @@ fi
 printf '\nПроверка конфигурации lighttpd...\n'
 if ! /opt/sbin/lighttpd -tt -f /opt/etc/lighttpd-xray.conf; then
   echo "Ошибка конфигурации lighttpd. Backup: $BACKUP"
-  echo "Admin token: $(cat "$TOKEN_FILE")"
+  echo "Admin token: $TOKEN_FILE"
   exit 1
 fi
 
@@ -244,9 +285,8 @@ if [ "$METRICS_CHANGED" = "1" ]; then
   echo "\nMetrics-конфигурация Xray изменена."
   if XRAY_LOCATION_ASSET=/opt/etc/xray/dat /opt/sbin/xray run -test -confdir "$CONFIG_DIR"; then
     if yesno 'Перезапустить Xray/XKeen сейчас, чтобы применить Metrics?' Y; then
-      /opt/sbin/xkeen -restart >/opt/var/log/xray-status-install-restart.log 2>&1 &
-      echo "XKeen restart запущен в фоне. Лог: /opt/var/log/xray-status-install-restart.log"
-      sleep 3
+      METRICS_RESTARTED=1
+      /opt/sbin/xkeen -restart >/opt/var/log/xray-status-install-restart.log 2>&1 || exit 1
     fi
   else
     echo "ОШИБКА: xray test не пройден. Xray не перезапускался."
@@ -262,6 +302,7 @@ if [ "$METRICS_CHANGED" = "1" ]; then
       fi
     fi
     echo "Backup: $BACKUP"
+    exit 1
   fi
 fi
 
@@ -274,13 +315,15 @@ fi
 printf '\n============================================================\n'
 printf 'Dashboard:   http://%s:%s/\n' "$ROUTER_IP" "$DASHBOARD_PORT"
 printf 'Metrics:     http://127.0.0.1:%s/debug/vars\n' "$METRICS_PORT"
-printf 'Admin token: %s\n' "$(cat "$TOKEN_FILE")"
+printf 'Admin token: сохранён в %s\n' "$TOKEN_FILE"
 printf 'Token file:  %s\n' "$TOKEN_FILE"
 printf 'Backup:      %s\n' "$BACKUP"
 printf '============================================================\n'
 
 if [ "$START_OK" = "1" ]; then
+  /opt/etc/init.d/S81xray-observatory-history start
   cp "$HERE/VERSION" /opt/lib/xray-status/VERSION
+  SUCCESS=1
   echo "Установка завершена."
 else
   echo "Dashboard не запустился. Диагностика:"

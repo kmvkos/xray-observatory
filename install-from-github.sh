@@ -3,7 +3,11 @@ PATH=/opt/bin:/opt/sbin:/usr/bin:/usr/sbin:/bin:/sbin
 export PATH
 set -u
 
-RAW_BASE="https://raw.githubusercontent.com/kmvkos/xray-observatory/main"
+REF="${OBS_REF:-}"
+if [ -z "$REF" ] && [ -r /opt/etc/xray-status/update.ref ]; then REF="$(cat /opt/etc/xray-status/update.ref)"; fi
+REF="${REF:-main}"
+case "$REF" in main|develop-v9) ;; *) echo "Unsupported update channel"; exit 1 ;; esac
+RAW_BASE="https://raw.githubusercontent.com/kmvkos/xray-observatory/$REF"
 TMP="/opt/tmp/xray-observatory-bootstrap.$$"
 
 cleanup() { rm -rf "$TMP"; }
@@ -51,6 +55,7 @@ SRC="$(find "$TMP/src" -maxdepth 1 -type d -name 'xray-observatory-*' | head -n 
 
 cd "$SRC" || exit 1
 sh ./install.sh || exit $?
+printf "%s\n" "$REF" > /opt/etc/xray-status/update.ref || exit 1
 
 download "$RAW_BASE/update.sh" /opt/bin/xray-observatory-update.new || {
   echo "Dashboard installed, but updater download failed."

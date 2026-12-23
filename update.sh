@@ -3,7 +3,11 @@ PATH=/opt/bin:/opt/sbin:/usr/bin:/usr/sbin:/bin:/sbin
 export PATH
 set -u
 
-RAW_BASE="https://raw.githubusercontent.com/kmvkos/xray-observatory/main"
+REF="${OBS_REF:-}"
+if [ -z "$REF" ] && [ -r /opt/etc/xray-status/update.ref ]; then REF="$(cat /opt/etc/xray-status/update.ref)"; fi
+REF="${REF:-main}"
+case "$REF" in main|develop-v9) ;; *) echo "Unsupported update channel"; exit 1 ;; esac
+RAW_BASE="https://raw.githubusercontent.com/kmvkos/xray-observatory/$REF"
 LOCK="/opt/var/run/xray-observatory-update.lock"
 TMP="/opt/tmp/xray-observatory-update.$$"
 CHECK_ONLY=0
@@ -48,6 +52,8 @@ LATEST="$(tr -d '\r\n ' < "$TMP/VERSION")"
 INSTALLED="0"
 [ -r /opt/lib/xray-status/VERSION ] && INSTALLED="$(tr -d '\r\n ' < /opt/lib/xray-status/VERSION)"
 
+# Never silently downgrade a preview to the stable channel.
+case "$INSTALLED:$LATEST" in 9.*:8.*) echo "Downgrade refused; choose correct channel"; exit 1 ;; esac
 echo "Installed: $INSTALLED"
 echo "Latest:    $LATEST"
 
@@ -83,6 +89,7 @@ SRC="$(find "$TMP/src" -maxdepth 1 -type d -name 'xray-observatory-*' | head -n 
 [ -n "$SRC" ] || SRC="$TMP/src"
 [ -f "$SRC/install.sh" ] || { echo "install.sh not found in package"; exit 1; }
 
+[ "$(tr -d '\r\n ' < "$SRC/VERSION")" = "$LATEST" ] || { echo "Package VERSION mismatch"; exit 1; }
 echo "Installing $LATEST from GitHub..."
 cd "$SRC" || exit 1
 sh ./install.sh --yes || exit $?
@@ -92,7 +99,7 @@ download "$RAW_BASE/update.sh" /opt/bin/xray-observatory-update.new || {
   echo "Installed, but failed to refresh updater."
   exit 1
 }
-chmod 755 /opt/bin/xray-observatory-update.new
-mv /opt/bin/xray-observatory-update.new /opt/bin/xray-observatory-update
+chmod 755 /opt/bin/xray-observatory-update.new && mv /opt/bin/xray-observatory-update.new /opt/bin/xray-observatory-update || exit 1
 
+printf "%s\n" "$REF" > /opt/etc/xray-status/update.ref || exit 1
 echo "Updated successfully to $LATEST."

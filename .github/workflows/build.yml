@@ -5,10 +5,11 @@ on:
     paths:
       - 'src/**'
       - '.github/workflows/build.yml'
+      - 'tests/**'
 permissions:
   contents: write
 concurrency:
-  group: observatory-build
+  group: observatory-build-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   build:
@@ -19,9 +20,11 @@ jobs:
         run: |
           set -eu
           sh -n src/install.sh
+          node --check src/root/opt/www/xray-status/control.js
+          python3 -m unittest discover -s tests
           python3 -m compileall -q src/root/opt/lib
           find src -type d -name __pycache__ -prune -exec rm -rf {} +
-          chmod +x src/install.sh src/root/opt/etc/init.d/S80xray-status src/root/opt/www/xray-status/cgi-bin/*.cgi
+          chmod +x src/install.sh src/root/opt/etc/init.d/S* src/root/opt/www/xray-status/cgi-bin/*.cgi
           mkdir -p package
           tar -czf package/xray-observatory.tar.gz -C src .
           gzip -t package/xray-observatory.tar.gz

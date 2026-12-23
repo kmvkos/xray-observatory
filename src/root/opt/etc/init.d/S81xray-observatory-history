@@ -1,0 +1,21 @@
+#!/bin/sh
+PID=/opt/var/run/xray-observatory-history.pid
+SCRIPT=/opt/lib/xray-status/control.py
+running() {
+  [ -r "$PID" ] || return 1
+  p="$(cat "$PID")"
+  case "$p" in ''|*[!0-9]*) return 1;; esac
+  kill -0 "$p" 2>/dev/null && tr '\000' ' ' < "/proc/$p/cmdline" | grep -F "$SCRIPT collect" >/dev/null
+}
+case "${1:-}" in
+ start)
+  running && exit 0
+  mkdir -p /opt/var/run /opt/var/log
+  /opt/bin/python3 "$SCRIPT" collect </dev/null >>/opt/var/log/xray-observatory-history.log 2>&1 &
+  echo "$!" > "$PID"
+  ;;
+ stop) if running; then kill "$p"; fi; rm -f "$PID";;
+ restart) "$0" stop; "$0" start;;
+ status) running;;
+ *) exit 2;;
+esac

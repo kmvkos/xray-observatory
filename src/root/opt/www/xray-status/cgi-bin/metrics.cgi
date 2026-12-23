@@ -18,7 +18,9 @@ if [ ! -r "$ROUTING" ]; then
     exit 0
 fi
 
-wget -qO- "$METRICS_URL" | /opt/bin/jq --slurpfile routing "$ROUTING" '
+DATA="$(curl -fsS --max-time 4 "$METRICS_URL" 2>/dev/null || wget -qO- "$METRICS_URL" 2>/dev/null)"
+if [ -z "$DATA" ]; then echo '{"error":"xray metrics unavailable","observatory":{},"costs":[]}'; exit 0; fi
+printf "%s" "$DATA" | /opt/bin/jq --slurpfile routing "$ROUTING" '
 {
   observatory: (.observatory // {}),
   costs: [
